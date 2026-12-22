@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Expo / React Native
+.expo/
+dist/
+web-build/
+expo-env.d.ts.bak
+
+# Cloudflare Workers
+.wrangler/
+.dev.vars
+
+# Environment variables
+.env
+.env.*
+!.env.example
+!.dev.vars.example
+
+# Local SQLite / build artifacts
+*.db
+*.db-shm
+*.db-wal
+*.tsbuildinfo
+
+# OS
+.DS_Store
+Thumbs.db

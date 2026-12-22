@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "レシピメモ",
+    "slug": "recipe-memo",
+    "version": "1.1.0",
+    "orientation": "portrait",
+    "scheme": "recipe-memo",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#18181b",
+    "splash": {
+      "backgroundColor": "#18181b"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "backgroundColor": "#18181b",
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-notifications"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

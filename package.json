@@ -1,0 +1,15 @@
+{
+  "name": "recipe-monorepo",
+  "private": true,
+  "packageManager": "pnpm@12.15.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @recipe/api dev",
+    "dev:mobile": "pnpm --filter @recipe/mobile start",
+    "db:generate": "pnpm --filter @recipe/mobile db:generate",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3"
+  }
+}
