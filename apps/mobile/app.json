@@ -21,8 +21,6 @@
     "experiments": {
       "typedRoutes": true
     },
-    
-  
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.gizag889.recipememo"
@@ -31,8 +29,17 @@
       "package": "com.gizag889.recipememo",
       "backgroundColor": "#18181b",
       "predictiveBackGestureEnabled": false
-    }
-  
-
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "055eb187-62cf-424a-9dd0-950aefbd2b33"
+      }
+    },
+    "owner": "gizag889"
   }
 }

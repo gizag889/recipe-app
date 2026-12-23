@@ -1,0 +1,29 @@
+{
+  "cli": {
+    "version": ">= 27.7.2",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "pnpm": "12.15.0"
+    },
+    "preview": {
+      "distribution": "internal",
+      "environment": "preview",
+      "pnpm": "12.15.0",
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "environment": "production",
+      "pnpm": "12.15.0"
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}
