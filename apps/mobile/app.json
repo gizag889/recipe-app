@@ -10,13 +10,6 @@
     "splash": {
       "backgroundColor": "#18181b"
     },
-    "ios": {
-      "supportsTablet": true
-    },
-    "android": {
-      "backgroundColor": "#18181b",
-      "predictiveBackGestureEnabled": false
-    },
     "web": {
       "bundler": "metro"
     },
@@ -27,6 +20,19 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    
+  
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.gizag889.recipememo"
+    },
+    "android": {
+      "package": "com.gizag889.recipememo",
+      "backgroundColor": "#18181b",
+      "predictiveBackGestureEnabled": false
     }
+  
+
   }
 }
