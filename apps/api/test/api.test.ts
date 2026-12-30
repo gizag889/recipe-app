@@ -11,8 +11,15 @@ const baseEnv: Bindings = {
 };
 
 describe("@recipe/api", () => {
-  it("responds to /health without auth", async () => {
+  it("responds to / and /health without auth", async () => {
     const app = createApp();
+    const rootRes = await app.request("/", undefined, baseEnv);
+    assert.equal(rootRes.status, 200);
+    assert.deepEqual(await rootRes.json(), {
+      service: "recipe-parse-api",
+      status: "ok",
+    });
+
     const res = await app.request("/health", undefined, baseEnv);
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { status: "ok" });

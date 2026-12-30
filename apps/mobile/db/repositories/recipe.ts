@@ -17,12 +17,20 @@ export type RecipeWithDetails = {
   steps: StepRow[];
 };
 
+export type SaveRecipeOptions = {
+  sourceUrl?: string | null;
+  imageUri?: string | null;
+};
+
 export async function saveParsedRecipe(
   parsed: ParsedRecipe,
-  rawMemo: string
+  rawMemo: string,
+  options?: SaveRecipeOptions
 ): Promise<string> {
   const normalized = normalizeParsedRecipe(parsed);
   const recipeId = Crypto.randomUUID();
+  const sourceUrl = options?.sourceUrl?.trim() || null;
+  const imageUri = options?.imageUri?.trim() || null;
 
   await db.transaction(async (tx) => {
     await tx.insert(recipes).values({
@@ -32,6 +40,8 @@ export async function saveParsedRecipe(
       prepTimeMinutes: normalized.prepTimeMinutes,
       tags: normalized.tags,
       rawMemo,
+      sourceUrl,
+      imageUri,
       isDraft: false,
     });
 
@@ -68,7 +78,8 @@ export async function saveParsedRecipe(
 
 export async function saveDraftRecipe(
   rawMemo: string,
-  title?: string
+  title?: string,
+  options?: Pick<SaveRecipeOptions, "sourceUrl">
 ): Promise<string> {
   const recipeId = Crypto.randomUUID();
   const trimmed = rawMemo.trim();
@@ -80,6 +91,7 @@ export async function saveDraftRecipe(
     title: fallbackTitle,
     tags: [],
     rawMemo,
+    sourceUrl: options?.sourceUrl?.trim() || null,
     isDraft: true,
   });
 
@@ -93,7 +105,8 @@ export async function saveDraftRecipe(
 export async function updateRecipe(
   recipeId: string,
   parsed: ParsedRecipe,
-  rawMemo: string
+  rawMemo: string,
+  options?: SaveRecipeOptions
 ): Promise<void> {
   const normalized = normalizeParsedRecipe(parsed);
 
@@ -106,6 +119,12 @@ export async function updateRecipe(
         prepTimeMinutes: normalized.prepTimeMinutes,
         tags: normalized.tags,
         rawMemo,
+        ...(options?.sourceUrl !== undefined
+          ? { sourceUrl: options.sourceUrl?.trim() || null }
+          : {}),
+        ...(options?.imageUri !== undefined
+          ? { imageUri: options.imageUri?.trim() || null }
+          : {}),
         isDraft: false,
         updatedAt: new Date(),
       })

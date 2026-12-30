@@ -15,15 +15,23 @@ export type RateLimitBinding = {
 export type Bindings = {
   GEMINI_API_KEY: string;
   APP_SECRET_TOKEN: string;
+  GEMINI_MODEL?: string;
   PARSE_RATE_LIMITER?: RateLimitBinding;
 };
 
 export type AppDeps = {
   generateStructuredRecipe?: (
     apiKey: string,
-    memo: string
+    memo: string,
+    preferredModel?: string
   ) => Promise<string | undefined>;
 };
+
+const DEFAULT_GEMINI_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.5-flash",
+] as const;
 
 const SYSTEM_INSTRUCTION = `
 あなたは料理メモを構造化データに変換するアシスタントです。
@@ -38,24 +46,59 @@ const SYSTEM_INSTRUCTION = `
 5. タイマー抽出: 「3分蒸らす」「30秒レンジ」など明確な時間のみ timerSeconds に秒数で入れる。
 `;
 
+function isRetryableModelError(err: unknown): boolean {
+  const status = (err as { status?: number })?.status;
+  if (status === 404 || status === 429 || status === 503) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('"code":503') ||
+    msg.includes('"code":429') ||
+    msg.includes('"code":404')
+  );
+}
+
 async function defaultGenerateStructuredRecipe(
   apiKey: string,
-  memo: string
+  memo: string,
+  preferredModel?: string
 ): Promise<string | undefined> {
   const ai = new GoogleGenAI({ apiKey });
+  const jsonSchema = z.toJSONSchema(RecipeSchema);
 
-  const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
-    contents: `<recipe_memo>\n${memo}\n</recipe_memo>`,
-    config: {
-      systemInstruction: SYSTEM_INSTRUCTION,
-      responseMimeType: "application/json",
-      responseJsonSchema: z.toJSONSchema(RecipeSchema),
-      temperature: 0.1,
-    },
-  });
+  const candidates = preferredModel
+    ? [
+        preferredModel,
+        ...DEFAULT_GEMINI_MODELS.filter((m) => m !== preferredModel),
+      ]
+    : [...DEFAULT_GEMINI_MODELS];
 
-  return response.text;
+  let lastError: unknown;
+
+  for (const model of candidates) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: `<recipe_memo>\n${memo}\n</recipe_memo>`,
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION,
+          responseMimeType: "application/json",
+          responseJsonSchema: jsonSchema,
+          temperature: 0.1,
+        },
+      });
+      return response.text;
+    } catch (err) {
+      lastError = err;
+      console.warn(`Gemini model ${model} failed:`, err);
+      if (!isRetryableModelError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  throw lastError;
 }
 
 export function createApp(deps: AppDeps = {}) {
@@ -63,6 +106,10 @@ export function createApp(deps: AppDeps = {}) {
     deps.generateStructuredRecipe ?? defaultGenerateStructuredRecipe;
 
   const app = new Hono<{ Bindings: Bindings }>();
+
+  app.get("/", (c) => {
+    return c.json({ service: "recipe-parse-api", status: "ok" }, 200);
+  });
 
   app.get("/health", (c) => {
     return c.json({ status: "ok" }, 200);
@@ -116,7 +163,8 @@ export function createApp(deps: AppDeps = {}) {
 
       const rawText = await generateStructuredRecipe(
         c.env.GEMINI_API_KEY,
-        parsedReq.data.memo
+        parsedReq.data.memo,
+        c.env.GEMINI_MODEL
       );
 
       if (!rawText) {
@@ -145,6 +193,16 @@ export function createApp(deps: AppDeps = {}) {
       return c.json({ data: normalizeParsedRecipe(validatedRecipe.data) }, 200);
     } catch (err) {
       console.error("Parse error:", err);
+      const status = (err as { status?: number })?.status;
+      if (status === 503 || status === 429) {
+        return c.json(
+          {
+            error:
+              "AIサーバーが混み合っています。少し待ってから再試行してください。",
+          },
+          503
+        );
+      }
       return c.json({ error: "Internal Server Error" }, 500);
     }
   });

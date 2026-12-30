@@ -13,7 +13,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/schema.test.ts"
+    "test": "node --test test/schema.test.ts && esbuild test/jsonld.test.ts --bundle --platform=node --format=esm --packages=external --outfile=.test/jsonld.test.mjs && node --test .test/jsonld.test.mjs"
   },
   "dependencies": {
     "zod": "^4.6.7"

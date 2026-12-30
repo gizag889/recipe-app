@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,8 +14,13 @@ import {
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { useShareIntentContext } from "expo-share-intent";
 import { Ionicons } from "@expo/vector-icons";
-import type { ParsedRecipe } from "@recipe/shared";
+import {
+  extractFirstHttpUrl,
+  isLikelySingleUrl,
+  type ParsedRecipe,
+} from "@recipe/shared";
 import { RecipeEditorForm } from "@/components/recipe/RecipeEditorForm";
 import { colors, radius, spacing } from "@/constants/theme";
 import {
@@ -25,8 +30,9 @@ import {
   updateRecipe,
 } from "@/db/repositories/recipe";
 import { parseRecipeMemo } from "@/lib/api";
+import { fetchAndExtractRecipeFromUrl } from "@/lib/url-import";
 
-type ImportMode = "create" | "edit" | "reparse";
+type ImportMode = "create" | "edit" | "reparse" | "share";
 
 const EMPTY_RECIPE: ParsedRecipe = {
   title: "",
@@ -41,24 +47,126 @@ export default function ImportModalScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string; recipeId?: string }>();
   const mode: ImportMode =
-    params.mode === "edit" || params.mode === "reparse"
+    params.mode === "edit" ||
+    params.mode === "reparse" ||
+    params.mode === "share"
       ? params.mode
       : "create";
   const recipeId =
     typeof params.recipeId === "string" ? params.recipeId : undefined;
 
+  const { hasShareIntent, shareIntent, resetShareIntent } =
+    useShareIntentContext();
+  const handledShareRef = useRef(false);
+
+  const [urlInput, setUrlInput] = useState("");
+  const [sourceUrl, setSourceUrl] = useState<string | null>(null);
+  const [imageUri, setImageUri] = useState<string | null>(null);
   const [memo, setMemo] = useState("");
+  const [fallbackTitle, setFallbackTitle] = useState<string | undefined>(
+    undefined
+  );
   const [step, setStep] = useState<"input" | "preview">(
     mode === "edit" ? "preview" : "input"
   );
   const [previewRecipe, setPreviewRecipe] = useState<ParsedRecipe | null>(null);
+  const [importedNotice, setImportedNotice] = useState<string | null>(null);
+  const [isNoJsonLdFallback, setIsNoJsonLdFallback] = useState(false);
   const [isLoadingInitial, setIsLoadingInitial] = useState(
     mode === "edit" || mode === "reparse"
   );
+  const [isFetchingUrl, setIsFetchingUrl] = useState(false);
   const [isParsing, setIsParsing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const isBusy = isFetchingUrl || isParsing || isSaving;
+  const isCreateLike = mode === "create" || mode === "share";
+
+  const runParse = useCallback(async (text: string) => {
+    setErrorMessage(null);
+    setIsNoJsonLdFallback(false);
+    const trimmed = text.trim();
+    if (trimmed.length < 5) {
+      setErrorMessage("5文字以上のレシピメモを入力してください。");
+      return;
+    }
+
+    setIsParsing(true);
+    try {
+      const parsed = await parseRecipeMemo(trimmed);
+      setPreviewRecipe(parsed);
+      setImportedNotice(null);
+      setStep("preview");
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+        () => {}
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "AI解析に失敗しました。"
+      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
+        () => {}
+      );
+    } finally {
+      setIsParsing(false);
+    }
+  }, []);
+
+  const runUrlImport = useCallback(async (rawUrl: string) => {
+    setErrorMessage(null);
+    setIsNoJsonLdFallback(false);
+
+    const extractedUrl = extractFirstHttpUrl(rawUrl);
+    if (!extractedUrl) {
+      setErrorMessage("有効な URL（http:// または https://）を入力してください。");
+      return;
+    }
+
+    setUrlInput(extractedUrl);
+    setSourceUrl(extractedUrl);
+    setIsFetchingUrl(true);
+
+    try {
+      const result = await fetchAndExtractRecipeFromUrl(extractedUrl);
+      setSourceUrl(result.sourceUrl);
+      setUrlInput(result.sourceUrl);
+
+      if (result.kind === "jsonld") {
+        setMemo(result.rawMemo);
+        setImageUri(result.imageUri);
+        setPreviewRecipe(result.recipe);
+        setImportedNotice(
+          "URLのJSON-LDからAIを使わず自動抽出しました。分量やカテゴリを確認・調整して保存してください。"
+        );
+        setStep("preview");
+        Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success
+        ).catch(() => {});
+      } else {
+        setMemo(result.extractedTextMemo);
+        setFallbackTitle(result.pageTitle || undefined);
+        setIsNoJsonLdFallback(true);
+        setErrorMessage(
+          "このページには構造化データ（JSON-LD）が見つかりませんでした。取得した本文をAI解析するか、そのまま下書き保存できます。"
+        );
+        Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Warning
+        ).catch(() => {});
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "URLからの取り込みに失敗しました。"
+      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
+        () => {}
+      );
+    } finally {
+      setIsFetchingUrl(false);
+    }
+  }, []);
+
+  // 既存レシピの読み込み（edit / reparse）
   useEffect(() => {
     if ((mode !== "edit" && mode !== "reparse") || !recipeId) {
       setIsLoadingInitial(false);
@@ -77,6 +185,11 @@ export default function ImportModalScreen() {
           return;
         }
         setMemo(details.recipe.rawMemo);
+        setSourceUrl(details.recipe.sourceUrl ?? null);
+        setImageUri(details.recipe.imageUri ?? null);
+        if (details.recipe.sourceUrl) {
+          setUrlInput(details.recipe.sourceUrl);
+        }
         if (mode === "edit") {
           setPreviewRecipe({
             title: details.recipe.title,
@@ -116,33 +229,27 @@ export default function ImportModalScreen() {
     };
   }, [mode, recipeId, router]);
 
-  const runParse = useCallback(async (text: string) => {
-    setErrorMessage(null);
-    const trimmed = text.trim();
-    if (trimmed.length < 5) {
-      setErrorMessage("5文字以上のレシピメモを入力してください。");
-      return;
-    }
+  // OS共有メニュー（expo-share-intent）からの取り込み
+  useEffect(() => {
+    if (!hasShareIntent || handledShareRef.current) return;
+    if (mode === "edit" || mode === "reparse") return;
 
-    setIsParsing(true);
-    try {
-      const parsed = await parseRecipeMemo(trimmed);
-      setPreviewRecipe(parsed);
-      setStep("preview");
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-        () => {}
-      );
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "AI解析に失敗しました。"
-      );
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
-        () => {}
-      );
-    } finally {
-      setIsParsing(false);
+    handledShareRef.current = true;
+    const sharedText = shareIntent.text ?? "";
+    const sharedUrl =
+      shareIntent.webUrl || extractFirstHttpUrl(sharedText);
+
+    // ループ遷移を防ぐため、読み取った直後に必ずリセットする
+    resetShareIntent();
+
+    if (sharedUrl) {
+      setUrlInput(sharedUrl);
+      setSourceUrl(sharedUrl);
+      runUrlImport(sharedUrl).catch(() => {});
+    } else if (sharedText.trim()) {
+      setMemo(sharedText);
     }
-  }, []);
+  }, [hasShareIntent, mode, resetShareIntent, runUrlImport, shareIntent]);
 
   const handlePasteOnly = async () => {
     const text = await Clipboard.getStringAsync();
@@ -150,14 +257,22 @@ export default function ImportModalScreen() {
       setErrorMessage("クリップボードにテキストがありません。");
       return;
     }
+    if (isLikelySingleUrl(text)) {
+      setUrlInput(text.trim());
+    }
     setMemo(text);
     setErrorMessage(null);
+    setIsNoJsonLdFallback(false);
   };
 
-  const handlePasteAndParse = async () => {
+  const handlePasteAndImport = async () => {
     const text = await Clipboard.getStringAsync();
     if (!text.trim()) {
       setErrorMessage("クリップボードにテキストがありません。");
+      return;
+    }
+    if (isLikelySingleUrl(text)) {
+      await runUrlImport(text);
       return;
     }
     setMemo(text);
@@ -166,19 +281,25 @@ export default function ImportModalScreen() {
 
   const handleManualCreate = () => {
     setErrorMessage(null);
+    setImportedNotice(null);
     setPreviewRecipe(EMPTY_RECIPE);
     setStep("preview");
   };
 
   const handleSaveDraft = async () => {
-    if (!memo.trim()) {
-      setErrorMessage("下書き保存するメモを入力してください。");
+    const draftContent = memo.trim() || urlInput.trim();
+    if (!draftContent) {
+      setErrorMessage("下書き保存するメモまたはURLを入力してください。");
       return;
     }
 
     setIsSaving(true);
     try {
-      const newId = await saveDraftRecipe(memo);
+      const effectiveSourceUrl =
+        sourceUrl || extractFirstHttpUrl(urlInput) || null;
+      const newId = await saveDraftRecipe(draftContent, fallbackTitle, {
+        sourceUrl: effectiveSourceUrl,
+      });
       router.replace(`/recipe/${newId}`);
     } catch (err) {
       setErrorMessage(
@@ -189,14 +310,23 @@ export default function ImportModalScreen() {
     }
   };
 
-  const handleSubmitRecipe = async (edited: ParsedRecipe) => {
+  const handleSubmitRecipe = async (
+    edited: ParsedRecipe,
+    meta: { sourceUrl: string | null }
+  ) => {
     setIsSaving(true);
     try {
       if ((mode === "edit" || mode === "reparse") && recipeId) {
-        await updateRecipe(recipeId, edited, memo);
+        await updateRecipe(recipeId, edited, memo, {
+          sourceUrl: meta.sourceUrl,
+          imageUri,
+        });
         router.back();
       } else {
-        const newId = await saveParsedRecipe(edited, memo);
+        const newId = await saveParsedRecipe(edited, memo, {
+          sourceUrl: meta.sourceUrl,
+          imageUri,
+        });
         router.replace(`/recipe/${newId}`);
       }
     } catch (err) {
@@ -218,7 +348,9 @@ export default function ImportModalScreen() {
           : "原文をAI再解析"
         : step === "preview"
           ? "内容を確認・編集"
-          : "レシピを取り込む";
+          : mode === "share"
+            ? "共有から取り込み"
+            : "レシピを取り込む";
 
   return (
     <KeyboardAvoidingView
@@ -245,13 +377,13 @@ export default function ImportModalScreen() {
         <RecipeEditorForm
           initialValue={previewRecipe}
           rawMemo={memo}
-          submitLabel={mode === "create" ? "レシピを保存" : "変更を保存"}
+          initialSourceUrl={sourceUrl}
+          importedNotice={importedNotice}
+          submitLabel={isCreateLike ? "レシピを保存" : "変更を保存"}
           isSubmitting={isSaving}
           onSubmit={handleSubmitRecipe}
           onCancel={
-            mode === "edit"
-              ? () => router.back()
-              : () => setStep("input")
+            mode === "edit" ? () => router.back() : () => setStep("input")
           }
         />
       ) : (
@@ -259,35 +391,72 @@ export default function ImportModalScreen() {
           contentContainerStyle={styles.inputContent}
           keyboardShouldPersistTaps="handled"
         >
+          {/* URL 取り込み（JSON-LD・AI不要） */}
+          {isCreateLike ? (
+            <View style={styles.urlCard}>
+              <View style={styles.urlHeader}>
+                <Ionicons name="link-outline" size={18} color={colors.accent} />
+                <Text style={styles.urlTitle}>URLから自動抽出（AI不要）</Text>
+              </View>
+              <Text style={styles.urlDescription}>
+                クックパッド・クラシル・白ごはん.com 等のURLなら、JSON-LD構造化データからAIコストなしで瞬時に取り込めます。
+              </Text>
+              <View style={styles.quickActionRow}>
+                <TextInput
+                  style={[styles.urlInput, styles.flex1]}
+                  value={urlInput}
+                  onChangeText={setUrlInput}
+                  placeholder="https://..."
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  returnKeyType="go"
+                  onSubmitEditing={() => runUrlImport(urlInput)}
+                  editable={!isBusy}
+                />
+                <Pressable
+                  style={[styles.urlBtn, isBusy && styles.btnDisabled]}
+                  onPress={() => runUrlImport(urlInput)}
+                  disabled={isBusy}
+                >
+                  {isFetchingUrl ? (
+                    <ActivityIndicator color={colors.accentText} size="small" />
+                  ) : (
+                    <Text style={styles.urlBtnText}>URL読込</Text>
+                  )}
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
           <View style={styles.infoBox}>
             <Ionicons name="sparkles" size={18} color={colors.accent} />
             <Text style={styles.infoText}>
               {mode === "reparse"
                 ? "保存された原文メモをAIで再解析します。結果はプレビュー画面で確認・編集してから上書き保存されます。"
-                : "メモアプリやWebからコピーした自由記述のレシピを貼り付けると、AIが材料・分量・手順・タイマーに自動整理します。"}
+                : "URLがクリップボードにある場合は「貼付して取り込み」でJSON-LD抽出を自動実行します。自由記述メモの場合はAIで構造化します。"}
             </Text>
           </View>
 
-          {mode === "create" ? (
+          {isCreateLike ? (
             <View style={styles.quickActionRow}>
               <Pressable
                 style={[styles.primaryBtn, styles.flex1]}
-                onPress={handlePasteAndParse}
-                disabled={isParsing || isSaving}
+                onPress={handlePasteAndImport}
+                disabled={isBusy}
               >
                 <Ionicons
                   name="clipboard-outline"
                   size={18}
                   color={colors.accentText}
                 />
-                <Text style={styles.primaryBtnText}>
-                  貼り付けてAI解析
-                </Text>
+                <Text style={styles.primaryBtnText}>貼付して取り込み</Text>
               </Pressable>
               <Pressable
                 style={styles.secondaryBtn}
                 onPress={handlePasteOnly}
-                disabled={isParsing || isSaving}
+                disabled={isBusy}
               >
                 <Text style={styles.secondaryBtnText}>貼付のみ</Text>
               </Pressable>
@@ -302,46 +471,72 @@ export default function ImportModalScreen() {
             <TextInput
               style={styles.memoInput}
               value={memo}
-              onChangeText={setMemo}
+              onChangeText={(text) => {
+                setMemo(text);
+                if (isNoJsonLdFallback) setIsNoJsonLdFallback(false);
+              }}
               placeholder={
                 "例:\n豚こまとキャベツの味噌炒め（2人分）\n豚肉200g、キャベツ1/4個\n味噌大1、酒大1、みりん大1\n\n豚肉とキャベツを強火で3分炒め、調味料を絡める。"
               }
               placeholderTextColor={colors.textMuted}
               multiline
               maxLength={10000}
-              editable={!isParsing && !isSaving}
+              editable={!isBusy}
             />
           </View>
 
           {errorMessage ? (
             <View style={styles.errorBox}>
               <View style={styles.errorHeader}>
-                <Ionicons name="warning" size={18} color={colors.warm} />
+                <Ionicons
+                  name={isNoJsonLdFallback ? "information-circle" : "warning"}
+                  size={18}
+                  color={colors.warm}
+                />
                 <Text style={styles.errorTitle}>{errorMessage}</Text>
               </View>
               <View style={styles.errorActions}>
-                <Pressable
-                  style={styles.retryBtn}
-                  onPress={() => runParse(memo)}
-                  disabled={isParsing || isSaving}
-                >
-                  <Ionicons name="refresh" size={16} color={colors.accent} />
-                  <Text style={styles.retryBtnText}>再試行</Text>
-                </Pressable>
-                {mode === "create" ? (
+                {isNoJsonLdFallback ? (
+                  <Pressable
+                    style={styles.retryBtn}
+                    onPress={() => runParse(memo)}
+                    disabled={isBusy}
+                  >
+                    <Ionicons
+                      name="sparkles-outline"
+                      size={16}
+                      color={colors.accent}
+                    />
+                    <Text style={styles.retryBtnText}>
+                      ページ本文をAIで解析
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    style={styles.retryBtn}
+                    onPress={() =>
+                      urlInput.trim() && !memo.trim()
+                        ? runUrlImport(urlInput)
+                        : runParse(memo)
+                    }
+                    disabled={isBusy}
+                  >
+                    <Ionicons name="refresh" size={16} color={colors.accent} />
+                    <Text style={styles.retryBtnText}>再試行</Text>
+                  </Pressable>
+                )}
+                {isCreateLike ? (
                   <Pressable
                     style={styles.draftBtn}
                     onPress={handleSaveDraft}
-                    disabled={isParsing || isSaving}
+                    disabled={isBusy}
                   >
                     <Ionicons
                       name="document-text-outline"
                       size={16}
                       color={colors.warm}
                     />
-                    <Text style={styles.draftBtnText}>
-                      メモのまま下書き保存
-                    </Text>
+                    <Text style={styles.draftBtnText}>このまま下書き保存</Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -349,12 +544,9 @@ export default function ImportModalScreen() {
           ) : null}
 
           <Pressable
-            style={[
-              styles.primaryBtn,
-              (isParsing || isSaving) && styles.btnDisabled,
-            ]}
+            style={[styles.primaryBtn, isBusy && styles.btnDisabled]}
             onPress={() => runParse(memo)}
-            disabled={isParsing || isSaving}
+            disabled={isBusy}
           >
             {isParsing ? (
               <>
@@ -375,17 +567,19 @@ export default function ImportModalScreen() {
             )}
           </Pressable>
 
-          {mode === "create" ? (
+          {isCreateLike ? (
             <View style={styles.altRow}>
               <Pressable
                 style={styles.ghostBtn}
                 onPress={handleSaveDraft}
-                disabled={isParsing || isSaving || !memo.trim()}
+                disabled={isBusy || (!memo.trim() && !urlInput.trim())}
               >
                 <Text
                   style={[
                     styles.ghostBtnText,
-                    !memo.trim() && styles.ghostBtnTextDisabled,
+                    !memo.trim() &&
+                      !urlInput.trim() &&
+                      styles.ghostBtnTextDisabled,
                   ]}
                 >
                   下書きとして保存
@@ -394,7 +588,7 @@ export default function ImportModalScreen() {
               <Pressable
                 style={styles.ghostBtn}
                 onPress={handleManualCreate}
-                disabled={isParsing || isSaving}
+                disabled={isBusy}
               >
                 <Text style={styles.ghostBtnText}>手動で入力して作成</Text>
               </Pressable>
@@ -424,6 +618,53 @@ const styles = StyleSheet.create({
   inputContent: {
     padding: spacing.lg,
     gap: spacing.lg,
+    paddingBottom: spacing.xxl * 2,
+  },
+  urlCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    gap: spacing.sm,
+  },
+  urlHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+  },
+  urlTitle: {
+    color: colors.accent,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  urlDescription: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  urlInput: {
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    color: colors.text,
+    fontSize: 14,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+  },
+  urlBtn: {
+    backgroundColor: colors.accent,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.lg,
+    alignItems: "center",
+    justifyContent: "center",
+    minWidth: 86,
+  },
+  urlBtnText: {
+    color: colors.accentText,
+    fontSize: 14,
+    fontWeight: "800",
   },
   infoBox: {
     flexDirection: "row",
@@ -499,7 +740,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   memoInput: {
-    minHeight: 220,
+    minHeight: 180,
     color: colors.text,
     fontSize: 15,
     lineHeight: 22,

@@ -17,6 +17,7 @@ export const recipes = sqliteTable(
     prepTimeMinutes: integer("prep_time_minutes"),
     tags: text("tags", { mode: "json" }).$type<string[]>().notNull().default([]),
     rawMemo: text("raw_memo").notNull(),
+    sourceUrl: text("source_url"),
     isDraft: integer("is_draft", { mode: "boolean" }).notNull().default(false),
     imageUri: text("image_uri"),
     createdAt: integer("created_at", { mode: "timestamp" })

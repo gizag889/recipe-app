@@ -16,7 +16,8 @@
     "plugins": [
       "expo-router",
       "expo-sqlite",
-      "expo-notifications"
+      "expo-notifications",
+      "expo-share-intent"
     ],
     "experiments": {
       "typedRoutes": true

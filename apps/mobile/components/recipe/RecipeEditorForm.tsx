@@ -23,9 +23,14 @@ import { colors, radius, spacing } from "@/constants/theme";
 type RecipeEditorFormProps = {
   initialValue: ParsedRecipe;
   rawMemo: string;
+  initialSourceUrl?: string | null;
+  importedNotice?: string | null;
   submitLabel: string;
   isSubmitting?: boolean;
-  onSubmit: (value: ParsedRecipe) => Promise<void> | void;
+  onSubmit: (
+    value: ParsedRecipe,
+    meta: { sourceUrl: string | null }
+  ) => Promise<void> | void;
   onCancel?: () => void;
 };
 
@@ -48,12 +53,15 @@ function nextKey(prefix: string): string {
 export function RecipeEditorForm({
   initialValue,
   rawMemo,
+  initialSourceUrl = null,
+  importedNotice = null,
   submitLabel,
   isSubmitting = false,
   onSubmit,
   onCancel,
 }: RecipeEditorFormProps) {
   const [title, setTitle] = useState(initialValue.title);
+  const [sourceUrlText, setSourceUrlText] = useState(initialSourceUrl ?? "");
   const [servingsText, setServingsText] = useState(
     initialValue.servings != null ? String(initialValue.servings) : ""
   );
@@ -235,7 +243,9 @@ export function RecipeEditorForm({
       return;
     }
 
-    await onSubmit(normalizeParsedRecipe(validated.data));
+    await onSubmit(normalizeParsedRecipe(validated.data), {
+      sourceUrl: sourceUrlText.trim() || null,
+    });
   };
 
   return (
@@ -244,6 +254,13 @@ export function RecipeEditorForm({
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
       >
+        {importedNotice ? (
+          <View style={styles.noticeBanner}>
+            <Ionicons name="checkmark-circle" size={18} color={colors.accent} />
+            <Text style={styles.noticeText}>{importedNotice}</Text>
+          </View>
+        ) : null}
+
         {errorMessage ? (
           <View style={styles.errorBanner}>
             <Ionicons name="alert-circle" size={18} color={colors.danger} />
@@ -287,6 +304,18 @@ export function RecipeEditorForm({
               />
             </View>
           </View>
+
+          <Text style={styles.label}>出典URL（任意）</Text>
+          <TextInput
+            style={styles.input}
+            value={sourceUrlText}
+            onChangeText={setSourceUrlText}
+            placeholder="https://..."
+            placeholderTextColor={colors.textMuted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+          />
         </View>
 
         {/* タグ */}
@@ -629,6 +658,22 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.lg,
     paddingBottom: spacing.xxl,
+  },
+  noticeBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    backgroundColor: colors.accentDim,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.accent,
+  },
+  noticeText: {
+    flex: 1,
+    color: colors.accent,
+    fontSize: 13,
+    lineHeight: 19,
   },
   errorBanner: {
     flexDirection: "row",

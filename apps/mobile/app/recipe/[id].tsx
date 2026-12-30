@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   Alert,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -110,6 +111,23 @@ export default function RecipeDetailScreen() {
     );
   };
 
+  const handleOpenSourceUrl = async () => {
+    if (!recipe?.sourceUrl) return;
+    try {
+      await Linking.openURL(recipe.sourceUrl);
+    } catch {
+      Alert.alert("エラー", "元のページを開けませんでした。");
+    }
+  };
+
+  const getDomainLabel = (url: string): string => {
+    try {
+      return new URL(url).hostname.replace(/^www\./, "");
+    } catch {
+      return url;
+    }
+  };
+
   if (!recipe) {
     return (
       <View style={styles.emptyState}>
@@ -176,6 +194,18 @@ export default function RecipeDetailScreen() {
                 </View>
               ))}
             </View>
+          ) : null}
+
+          {recipe.sourceUrl ? (
+            <Pressable
+              style={styles.sourceUrlBtn}
+              onPress={handleOpenSourceUrl}
+            >
+              <Ionicons name="open-outline" size={15} color={colors.accent} />
+              <Text style={styles.sourceUrlText} numberOfLines={1}>
+                元のレシピページを開く（{getDomainLabel(recipe.sourceUrl)}）
+              </Text>
+            </Pressable>
           ) : null}
         </View>
 
@@ -444,6 +474,24 @@ const styles = StyleSheet.create({
     color: colors.accent,
     fontSize: 12,
     fontWeight: "600",
+  },
+  sourceUrlBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    alignSelf: "flex-start",
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+  },
+  sourceUrlText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: "600",
+    maxWidth: 280,
   },
   draftBanner: {
     backgroundColor: colors.warmDim,
